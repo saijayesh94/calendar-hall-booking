@@ -154,6 +154,22 @@ function PhotoViewer({
   const photo = photos[index]
   const go = (step: number) => onIndex((index + step + photos.length) % photos.length)
 
+  // Stay one step ahead: while this photo is on screen, load the next one (and the previous, for swiping back)
+  // in the background, so moving to it is instant. Kept in a ref so the loaded images aren't thrown away.
+  const preloaded = useRef(new Map<string, HTMLImageElement>())
+  useEffect(() => {
+    if (photos.length < 2) return
+    const neighbours = [photos[(index + 1) % photos.length], photos[(index - 1 + photos.length) % photos.length]]
+    for (const p of neighbours) {
+      if (preloaded.current.has(p.id)) continue
+      const img = new Image()
+      img.decoding = 'async'
+      img.src = p.url
+      img.decode().catch(() => {}) // decode ahead of time too; a failure just means it loads normally later
+      preloaded.current.set(p.id, img)
+    }
+  }, [index, photos])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()

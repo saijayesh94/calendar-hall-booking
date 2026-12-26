@@ -3,8 +3,9 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { spaceOptionLabel, type SpaceOptionId } from '../../shared/constants'
 import type { AnalyticsSummary, CountRow, DueRow, MethodRow, MonthRow, Totals } from '../../shared/types'
-import { WarningIcon } from '../components/icons'
-import { ErrorBox, Field, PageHeader, Spinner, inputCls } from '../components/ui'
+import { DownloadIcon, WarningIcon } from '../components/icons'
+import { ErrorBox, Field, PageHeader, Spinner, btnSecondary, inputCls, useUi } from '../components/ui'
+import { exportRange } from '../lib/exportRange'
 import { SPACE_COLORS } from '../lib/colors'
 import { bookingTitle, fmtDate, formatMoney, todayISO, toISODate } from '../lib/format'
 import { useAnalytics, useAnalyticsSummary } from '../lib/queries'
@@ -301,6 +302,20 @@ export default function AnalyticsPage() {
 
   const yearOptions = Array.from({ length: 14 }, (_, i) => year - 10 + i)
 
+  const { toast } = useUi()
+  const [exporting, setExporting] = useState(false)
+  const onExport = async () => {
+    setExporting(true)
+    try {
+      const n = await exportRange(range.from, range.to)
+      toast(n ? `Exported ${n} ${n === 1 ? 'booking' : 'bookings'}` : 'No confirmed bookings in this range')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not export')
+    } finally {
+      setExporting(false)
+    }
+  }
+
   return (
     <div className="pb-24">
       <PageHeader title="Analytics" />
@@ -363,6 +378,10 @@ export default function AnalyticsPage() {
             </>
           )}
         </div>
+
+        <button type="button" className={`${btnSecondary} mt-3 w-full`} onClick={onExport} disabled={!validRange || exporting}>
+          <DownloadIcon width={18} height={18} /> {exporting ? 'Preparing…' : 'Export this range to Excel'}
+        </button>
 
         {!validRange ? (
           <p className="mt-4 text-sm text-red-600">"To" must be the same as or after "From".</p>
