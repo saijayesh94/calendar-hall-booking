@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { CalendarIcon } from '../components/icons'
-import { Field, btnPrimary, inputCls } from '../components/ui'
+import { Field, PasswordInput, btnPrimary, inputCls } from '../components/ui'
 import { useAuth } from '../lib/auth'
 
 function AuthShell({ title, children, footer }: { title: string; children: ReactNode; footer: ReactNode }) {
@@ -50,7 +50,7 @@ export function LoginPage() {
           <input className={inputCls} type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </Field>
         <Field label="Password">
-          <input className={inputCls} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          <PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         </Field>
         {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
         <button className={`${btnPrimary} w-full`} disabled={busy}>
@@ -83,10 +83,10 @@ export function SignupPage() {
           <input className={inputCls} type="email" autoComplete="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
         </Field>
         <Field label="Password (min 8 characters)">
-          <input className={inputCls} type="password" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
+          <PasswordInput autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required />
         </Field>
         <Field label="Confirm password">
-          <input className={inputCls} type="password" autoComplete="new-password" value={form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.value })} required />
+          <PasswordInput autoComplete="new-password" value={form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.value })} required />
         </Field>
         {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
         <button className={`${btnPrimary} w-full`} disabled={busy}>

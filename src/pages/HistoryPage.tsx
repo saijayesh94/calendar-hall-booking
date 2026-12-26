@@ -3,14 +3,20 @@ import { BookingCard } from '../components/BookingCard'
 import { Empty, ErrorBox, PageHeader, Spinner, useUi } from '../components/ui'
 import { bookingTitle, fmtDateTime, whenLabel } from '../lib/format'
 import { useAllHistory, useRestoreFromTrash, useTrash } from '../lib/queries'
-import { ACTION_LABELS } from './BookingDetailPage'
+import type { HistoryAction } from '../../shared/types'
+import { statusLabel } from '../components/payments'
+import { ACTION_LABELS, paymentLine } from './BookingDetailPage'
 
-const ACTION_STYLES = {
+const ACTION_STYLES: Record<HistoryAction, string> = {
   created: 'bg-emerald-50 text-emerald-800',
   updated: 'bg-indigo-50 text-indigo-800',
   deleted: 'bg-red-50 text-red-800',
   restored: 'bg-amber-50 text-amber-900',
-} as const
+  status_changed: 'bg-sky-50 text-sky-800',
+  payment_added: 'bg-teal-50 text-teal-800',
+  payment_updated: 'bg-teal-50 text-teal-800',
+  payment_deleted: 'bg-rose-50 text-rose-800',
+}
 
 function Changes() {
   const history = useAllHistory()
@@ -31,6 +37,8 @@ function Changes() {
               {h.snapshot.customerName && <span className="font-normal text-slate-500"> · {h.snapshot.eventType}</span>}
             </p>
             <p className="text-sm text-slate-500">{whenLabel(h.snapshot)}</p>
+            {h.detail && <p className="mt-1 text-sm text-slate-700">{paymentLine(h.detail.payment)}</p>}
+            {h.action === 'status_changed' && <p className="mt-1 text-sm text-slate-700">Now {statusLabel(h.snapshot.status)}</p>}
           </Link>
         </li>
       ))}

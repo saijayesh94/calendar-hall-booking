@@ -66,3 +66,24 @@ create table if not exists booking_history (
 );
 create index if not exists booking_history_booking_idx on booking_history (booking_id, changed_at desc);
 create index if not exists booking_history_user_idx on booking_history (user_id, changed_at desc);
+
+-- Booking status (pending enquiries vs confirmed bookings).
+alter table bookings add column if not exists status text not null default 'confirmed'
+  constraint bookings_status_chk check (status in ('confirmed', 'pending'));
+
+-- Each instalment paid against a booking. bookings.amount is the total; balance = total - sum(payments).
+-- method is null ("Not recorded") only for payments carried over from before payments were tracked.
+create table if not exists booking_payments (
+  id         bigserial primary key,
+  booking_id uuid not null references bookings(id) on delete cascade,
+  user_id    uuid not null references users(id) on delete cascade,
+  amount     integer not null check (amount > 0),
+  method     text check (method in ('cash', 'upi')),
+  paid_on    date not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists booking_payments_booking_idx on booking_payments (booking_id, paid_on, id);
+
+-- Extra facts for history entries that a booking snapshot can't show (e.g. which payment changed).
+alter table booking_history add column if not exists detail jsonb;

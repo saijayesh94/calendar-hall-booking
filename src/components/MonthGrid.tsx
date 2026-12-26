@@ -116,6 +116,8 @@ export function MonthGrid({ month, bookings, selected, today, onSelect, onSwipe 
           })}
           {week.segments.map((s) => {
             const color = bookingColor(s.booking.spaces)
+            // Pending bookings are striped with a dashed edge so they read as "not final yet".
+            const pending = s.booking.status === 'pending'
             return (
               <div
                 key={s.booking.id}
@@ -125,8 +127,10 @@ export function MonthGrid({ month, bookings, selected, today, onSelect, onSwipe 
                 style={{
                   gridColumn: `${s.col + 1} / span ${s.span}`,
                   gridRow: s.lane + 2,
-                  background: `${color}33`,
-                  borderLeft: s.startsHere ? `3px solid ${color}` : undefined,
+                  background: pending
+                    ? `repeating-linear-gradient(135deg, ${color}2e 0 4px, ${color}0d 4px 8px)`
+                    : `${color}33`,
+                  borderLeft: s.startsHere ? `3px ${pending ? 'dashed' : 'solid'} ${color}` : undefined,
                 }}
               >
                 {bookingTitle(s.booking)}

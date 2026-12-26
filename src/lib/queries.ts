@@ -3,9 +3,13 @@ import type {
   AnalyticsDetail,
   AnalyticsSummary,
   Booking,
+  BookingDetail,
   BookingFields,
   HistoryEntry,
+  NewBookingFields,
+  PaymentFields,
 } from '../../shared/types'
+import type { BookingStatus } from '../../shared/constants'
 import { api } from './api'
 
 export interface BookingFilters {
@@ -29,7 +33,7 @@ export const useBookings = (filters: BookingFilters) =>
 export const useBooking = (id: string | undefined) =>
   useQuery({
     queryKey: ['bookings', 'one', id],
-    queryFn: () => api<Booking>(`/bookings/${id}`),
+    queryFn: () => api<BookingDetail>(`/bookings/${id}`),
     enabled: !!id,
   })
 
@@ -79,13 +83,43 @@ function useInvalidateAll() {
 export function useSaveBooking() {
   const invalidate = useInvalidateAll()
   return useMutation({
-    mutationFn: ({ id, data }: { id?: string; data: BookingFields }) =>
-      id
-        ? api<Booking>(`/bookings/${id}`, { method: 'PUT', body: data })
-        : api<Booking>('/bookings', { method: 'POST', body: data }),
+    mutationFn: (args: { id: string; data: BookingFields } | { id?: undefined; data: NewBookingFields }) =>
+      args.id
+        ? api<BookingDetail>(`/bookings/${args.id}`, { method: 'PUT', body: args.data })
+        : api<BookingDetail>('/bookings', { method: 'POST', body: args.data }),
     onSuccess: invalidate,
   })
 }
+
+/** Status and payment changes from the details screen. Each returns the updated booking. */
+function useBookingChange<V>(request: (v: V) => Promise<BookingDetail>) {
+  const qc = useQueryClient()
+  const invalidate = useInvalidateAll()
+  return useMutation({
+    mutationFn: request,
+    onSuccess: (booking) => {
+      qc.setQueryData(['bookings', 'one', booking.id], booking)
+      return invalidate()
+    },
+  })
+}
+
+export const useSetStatus = () =>
+  useBookingChange(({ bookingId, status }: { bookingId: string; status: BookingStatus }) =>
+    api<BookingDetail>(`/bookings/${bookingId}/status`, { method: 'PATCH', body: { status } }),
+  )
+
+export const useSavePayment = () =>
+  useBookingChange(({ bookingId, paymentId, data }: { bookingId: string; paymentId?: number; data: PaymentFields }) =>
+    paymentId
+      ? api<BookingDetail>(`/bookings/${bookingId}/payments/${paymentId}`, { method: 'PUT', body: data })
+      : api<BookingDetail>(`/bookings/${bookingId}/payments`, { method: 'POST', body: data }),
+  )
+
+export const useDeletePayment = () =>
+  useBookingChange(({ bookingId, paymentId }: { bookingId: string; paymentId: number }) =>
+    api<BookingDetail>(`/bookings/${bookingId}/payments/${paymentId}`, { method: 'DELETE' }),
+  )
 
 export function useDeleteBooking() {
   const invalidate = useInvalidateAll()

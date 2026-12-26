@@ -1,39 +1,65 @@
 import { useState } from 'react'
 import { spacesLabel } from '../../shared/constants'
-import type { Booking } from '../../shared/types'
-import { ErrorBox, Field, PageHeader, btnDanger, btnPrimary, btnSecondary, inputCls, useUi } from '../components/ui'
+import type { Booking, PaymentAllRow } from '../../shared/types'
+import { methodLabel, statusLabel } from '../components/payments'
+import { ErrorBox, Field, PageHeader, PasswordInput, btnDanger, btnPrimary, btnSecondary, useUi } from '../components/ui'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { dayCount, timeLabel, todayISO } from '../lib/format'
 
 async function exportToExcel() {
-  const [{ default: writeExcelFile }, bookings] = await Promise.all([
+  const [{ default: writeExcelFile, getSheetData }, bookings, payments] = await Promise.all([
     import('write-excel-file/browser'),
     api<Booking[]>('/bookings', { query: { scope: 'all', limit: 5000 } }),
+    api<PaymentAllRow[]>('/payments'),
   ])
-  const text = (header: string, get: (b: Booking) => string | null, width = 16) => ({
-    header: { value: header, fontWeight: 'bold' as const },
-    cell: (b: Booking) => ({ value: get(b) ?? '' }),
+  const bold = (value: string) => ({ value, fontWeight: 'bold' as const })
+  const text = <T,>(header: string, get: (row: T) => string | null, width = 16) => ({
+    header: bold(header),
+    cell: (row: T) => ({ value: get(row) ?? '' }),
     width,
   })
-  const columns = [
-    text('Start date', (b) => b.startDate, 12),
-    text('Start time', (b) => timeLabel(b.startSlot, b.startTime) ?? 'Full day', 11),
-    text('End date', (b) => b.endDate, 12),
-    text('End time', (b) => timeLabel(b.endSlot, b.endTime) ?? 'Full day', 11),
-    { header: { value: 'Days', fontWeight: 'bold' as const }, cell: (b: Booking) => ({ value: dayCount(b) }), width: 6 },
-    text('Event', (b) => b.eventType, 22),
-    text('Customer', (b) => b.customerName, 24),
-    text('Phone', (b) => b.phone, 14),
-    text('Space', (b) => spacesLabel(b.spaces), 18),
-    {
-      header: { value: 'Amount (₹)', fontWeight: 'bold' as const },
-      cell: (b: Booking) => (b.amount != null ? { value: b.amount, format: '#,##0' } : { value: undefined }),
-      width: 12,
+  const money = <T,>(header: string, get: (row: T) => number | null, width = 12) => ({
+    header: bold(header),
+    cell: (row: T) => {
+      const v = get(row)
+      return v != null ? { value: v, format: '#,##0' } : { value: undefined }
     },
-    text('Notes', (b) => b.notes, 40),
+    width,
+  })
+
+  const bookingColumns = [
+    text<Booking>('Start date', (b) => b.startDate, 12),
+    text<Booking>('Start time', (b) => timeLabel(b.startSlot, b.startTime) ?? 'Full day', 11),
+    text<Booking>('End date', (b) => b.endDate, 12),
+    text<Booking>('End time', (b) => timeLabel(b.endSlot, b.endTime) ?? 'Full day', 11),
+    { header: bold('Days'), cell: (b: Booking) => ({ value: dayCount(b) }), width: 6 },
+    text<Booking>('Status', (b) => statusLabel(b.status), 11),
+    text<Booking>('Event', (b) => b.eventType, 22),
+    text<Booking>('Customer', (b) => b.customerName, 24),
+    text<Booking>('Phone', (b) => b.phone, 14),
+    text<Booking>('Space', (b) => spacesLabel(b.spaces), 18),
+    money<Booking>('Total (₹)', (b) => b.amount),
+    money<Booking>('Paid (₹)', (b) => (b.amount != null || b.paid ? b.paid : null)),
+    money<Booking>('Balance (₹)', (b) => (b.amount != null ? b.amount - b.paid : null)),
+    text<Booking>('Notes', (b) => b.notes, 40),
   ]
-  await writeExcelFile(bookings, { columns, sheet: 'Bookings', stickyRowsCount: 1 }).toFile(`hall-bookings-${todayISO()}.xlsx`)
+
+  const byId = new Map(bookings.map((b) => [b.id, b]))
+  const paymentRows = payments.filter((p) => byId.has(p.bookingId))
+  const paymentColumns = [
+    text<PaymentAllRow>('Paid on', (p) => p.paidOn, 12),
+    money<PaymentAllRow>('Amount (₹)', (p) => p.amount),
+    text<PaymentAllRow>('Method', (p) => methodLabel(p.method), 13),
+    text<PaymentAllRow>('Customer', (p) => byId.get(p.bookingId)!.customerName, 24),
+    text<PaymentAllRow>('Event', (p) => byId.get(p.bookingId)!.eventType, 22),
+    text<PaymentAllRow>('Event date', (p) => byId.get(p.bookingId)!.startDate, 12),
+  ]
+
+  await writeExcelFile([
+    { data: getSheetData(bookings, bookingColumns), columns: bookingColumns, sheet: 'Bookings', stickyRowsCount: 1 },
+    { data: getSheetData(paymentRows, paymentColumns), columns: paymentColumns, sheet: 'Payments', stickyRowsCount: 1 },
+  ]).toFile(`hall-bookings-${todayISO()}.xlsx`)
   return bookings.length
 }
 
@@ -99,13 +125,13 @@ export default function SettingsPage() {
           {/* Lets password managers know which account this is for. */}
           <input type="email" autoComplete="username" value={user?.email ?? ''} readOnly hidden />
           <Field label="Current password">
-            <input className={inputCls} type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} required />
+            <PasswordInput autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} required />
           </Field>
           <Field label="New password">
-            <input className={inputCls} type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} required />
+            <PasswordInput autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} required />
           </Field>
           <Field label="Confirm new password">
-            <input className={inputCls} type="password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} required />
+            <PasswordInput autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} required />
           </Field>
           {pwError && <p className="text-sm text-red-600">{pwError}</p>}
           <button className={`${btnPrimary} w-full`} disabled={pwSaving}>

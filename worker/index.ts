@@ -4,7 +4,7 @@ import { db, HttpError, type AppEnv } from './env'
 import { requireAuth } from './middleware'
 import { analyticsRoutes } from './routes/analytics'
 import { authRoutes } from './routes/auth'
-import { bookingRoutes, historyRoutes, trashRoutes } from './routes/bookings'
+import { bookingRoutes, historyRoutes, paymentRoutes, trashRoutes } from './routes/bookings'
 
 const app = new Hono<AppEnv>().basePath('/api')
 
@@ -18,6 +18,7 @@ app.get('/me', requireAuth, async (c) => {
 app.route('/bookings', bookingRoutes)
 app.route('/trash', trashRoutes)
 app.route('/history', historyRoutes)
+app.route('/payments', paymentRoutes)
 app.route('/analytics', analyticsRoutes)
 
 app.notFound((c) => c.json({ error: 'Not found' }, 404))

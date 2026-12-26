@@ -21,3 +21,9 @@ body {
 button {
   cursor: pointer;
 }
+
+/* Hide Edge/IE's built-in password reveal; PasswordInput provides its own toggle. */
+input[type='password']::-ms-reveal,
+input[type='password']::-ms-clear {
+  display: none;
+}

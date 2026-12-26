@@ -10,6 +10,7 @@
     "deploy": "npm run build && wrangler deploy",
     "db:migrate": "node scripts/migrate.mjs",
     "db:import": "node scripts/import-notepad.mjs",
+    "db:backfill-payments": "node scripts/backfill-payments.mjs",
     "typecheck": "tsc -b"
   },
   "dependencies": {

@@ -1,9 +1,30 @@
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
-import { BackIcon } from './icons'
+import { BackIcon, EyeIcon, EyeOffIcon } from './icons'
 
 export const inputCls =
   'w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 disabled:bg-slate-100'
+
+/** Password field with a show/hide toggle that works the same on phones and desktops. */
+export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'className'>) {
+  const [visible, setVisible] = useState(false)
+  return (
+    <div className="relative">
+      <input {...props} type={visible ? 'text' : 'password'} className={`${inputCls} pr-12`} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        // Keep focus (and the phone keyboard) on the input when tapping the toggle.
+        onMouseDown={(e) => e.preventDefault()}
+        aria-label={visible ? 'Hide password' : 'Show password'}
+        aria-pressed={visible}
+        className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-xl text-slate-500 active:text-slate-700"
+      >
+        {visible ? <EyeOffIcon width={20} height={20} /> : <EyeIcon width={20} height={20} />}
+      </button>
+    </div>
+  )
+}
 
 export const btnPrimary =
   'inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 font-semibold text-white active:bg-indigo-700 disabled:opacity-50'

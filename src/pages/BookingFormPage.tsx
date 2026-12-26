@@ -9,8 +9,21 @@ import {
   type SlotId,
   type SpaceOptionId,
 } from '../../shared/constants'
-import type { Booking, BookingFields } from '../../shared/types'
-import { WarningIcon } from '../components/icons'
+import type { BookingStatus } from '../../shared/constants'
+import type { BookingDetail, BookingFields, NewBookingFields } from '../../shared/types'
+import { CloseIcon, PlusIcon, WarningIcon } from '../components/icons'
+import {
+  MethodSwitch,
+  PaymentSummary,
+  StatusSwitch,
+  digits,
+  fieldsFrom,
+  newPayment,
+  paidTotal,
+  paymentLabel,
+  paymentsError,
+  type PaymentDraft,
+} from '../components/payments'
 import { ErrorBox, Field, PageHeader, Spinner, btnPrimary, inputCls, useUi } from '../components/ui'
 import { SPACE_COLORS } from '../lib/colors'
 import { bookingTitle, formatMoney, isKnownEventType, todayISO, whenLabel } from '../lib/format'
@@ -30,9 +43,12 @@ interface FormState {
   space: SpaceOptionId
   amount: string
   notes: string
+  // New bookings only: on existing ones these are managed on the details screen.
+  status: BookingStatus
+  payments: PaymentDraft[]
 }
 
-function initialState(date: string, b?: Booking): FormState {
+function initialState(date: string, b?: BookingDetail): FormState {
   if (!b) {
     return {
       eventChoice: EVENT_TYPES[0],
@@ -48,6 +64,8 @@ function initialState(date: string, b?: Booking): FormState {
       space: 'full',
       amount: '',
       notes: '',
+      status: 'confirmed',
+      payments: [],
     }
   }
   const known = isKnownEventType(b.eventType)
@@ -65,6 +83,8 @@ function initialState(date: string, b?: Booking): FormState {
     space: spaceOptionFor(b.spaces),
     amount: b.amount != null ? String(b.amount) : '',
     notes: b.notes ?? '',
+    status: 'confirmed',
+    payments: [],
   }
 }
 
@@ -88,13 +108,25 @@ function toFields(f: FormState): BookingFields {
   }
 }
 
-function validate(f: FormState): Partial<Record<keyof FormState, string>> {
+function toNewFields(f: FormState): NewBookingFields {
+  return { ...toFields(f), status: f.status, payments: f.payments.map(fieldsFrom) }
+}
+
+/** alreadyPaid: for an existing booking, the total may not drop below what has been paid. */
+function validate(f: FormState, isNew: boolean, alreadyPaid: number): Partial<Record<keyof FormState, string>> {
   const e: Partial<Record<keyof FormState, string>> = {}
   if (!f.startDate) e.startDate = 'Pick a start date'
   if (!f.endDate) e.endDate = 'Pick an end date'
   else if (f.endDate < f.startDate) e.endDate = 'End date is before start date'
   if (f.startSlot === 'time' && !f.startTime) e.startTime = 'Pick a start time'
   if (f.endSlot === 'time' && !f.endTime) e.endTime = 'Pick an end time'
+  const total = Number(digits(f.amount) || 0)
+  if (isNew) {
+    const err = paymentsError(total, f.payments)
+    if (err) e.payments = err
+  } else if (total < alreadyPaid) {
+    e.amount = `Total can't be less than what's already paid (${formatMoney(alreadyPaid)})`
+  }
   return e
 }
 
@@ -108,13 +140,15 @@ export default function BookingFormPage() {
   return <BookingForm key={id ?? 'new'} booking={existing.data} date={params.get('date') ?? todayISO()} />
 }
 
-function BookingForm({ booking, date }: { booking?: Booking; date: string }) {
+function BookingForm({ booking, date }: { booking?: BookingDetail; date: string }) {
   const navigate = useNavigate()
   const { toast } = useUi()
   const save = useSaveBooking()
   const [f, setF] = useState(() => initialState(date, booking))
   const [submitted, setSubmitted] = useState(false)
-  const errors = submitted ? validate(f) : {}
+  const isNew = !booking
+  const alreadyPaid = booking?.paid ?? 0
+  const errors = submitted ? validate(f, isNew, alreadyPaid) : {}
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setF((prev) => ({ ...prev, [key]: value }))
 
@@ -128,9 +162,9 @@ function BookingForm({ booking, date }: { booking?: Booking; date: string }) {
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setSubmitted(true)
-    if (Object.keys(validate(f)).length) return
+    if (Object.keys(validate(f, isNew, alreadyPaid)).length) return
     try {
-      const saved = await save.mutateAsync({ id: booking?.id, data: toFields(f) })
+      const saved = await save.mutateAsync(booking ? { id: booking.id, data: toFields(f) } : { data: toNewFields(f) })
       toast(booking ? 'Booking updated' : 'Booking saved')
       navigate(`/bookings/${saved.id}`, { replace: true })
     } catch {
@@ -138,12 +172,38 @@ function BookingForm({ booking, date }: { booking?: Booking; date: string }) {
     }
   }
 
-  const amountNum = Number(f.amount.replace(/[^\d]/g, ''))
+  const amountNum = Number(digits(f.amount))
+  const paidNum = paidTotal(f.payments)
+
+  const totalField = (
+    <Field label="Total amount (₹)" error={errors.amount}>
+      <input
+        className={inputCls}
+        inputMode="numeric"
+        value={f.amount}
+        onChange={(e) => set('amount', digits(e.target.value))}
+        placeholder="Optional, e.g. 30000"
+      />
+      {amountNum > 0 && <span className="mt-1 block text-sm text-slate-500">{formatMoney(amountNum)}</span>}
+    </Field>
+  )
+
+  const setPayment = (key: number, patch: Partial<PaymentDraft>) =>
+    setF((prev) => ({ ...prev, payments: prev.payments.map((p) => (p.key === key ? { ...p, ...patch } : p)) }))
+  const addPayment = () => setF((prev) => ({ ...prev, payments: [...prev.payments, newPayment()] }))
+  const removePayment = (key: number) => setF((prev) => ({ ...prev, payments: prev.payments.filter((p) => p.key !== key) }))
 
   return (
     <form onSubmit={onSubmit} className="pb-28">
       <PageHeader title={booking ? 'Edit booking' : 'New booking'} back />
       <div className="space-y-4 p-4">
+        {isNew && (
+          <div>
+            <span className="mb-1 block text-sm font-medium text-slate-700">Status</span>
+            <StatusSwitch value={f.status} onChange={(v: BookingStatus) => set('status', v)} />
+          </div>
+        )}
+
         <Field label="Event type">
           <select className={inputCls} value={f.eventChoice} onChange={(e) => set('eventChoice', e.target.value)}>
             {EVENT_TYPES.map((t) => (
@@ -273,6 +333,7 @@ function BookingForm({ booking, date }: { booking?: Booking; date: string }) {
               {overlaps.data.map((b) => (
                 <li key={b.id}>
                   <span className="font-medium">{bookingTitle(b)}</span> ({b.eventType}) · {whenLabel(b)}
+                  {b.status === 'pending' && <span className="ml-1 font-semibold">(Pending)</span>}
                 </li>
               ))}
             </ul>
@@ -280,16 +341,59 @@ function BookingForm({ booking, date }: { booking?: Booking; date: string }) {
           </div>
         )}
 
-        <Field label="Amount (₹)">
-          <input
-            className={inputCls}
-            inputMode="numeric"
-            value={f.amount}
-            onChange={(e) => set('amount', e.target.value.replace(/[^\d]/g, ''))}
-            placeholder="Optional, e.g. 30000"
-          />
-          {amountNum > 0 && <span className="mt-1 block text-sm text-slate-500">{formatMoney(amountNum)}</span>}
-        </Field>
+        {isNew ? (
+          <fieldset className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
+            <legend className="px-1 text-sm font-semibold text-slate-700">Payment</legend>
+            {totalField}
+
+            {f.payments.map((p, i) => (
+              <div key={p.key} className="space-y-2 rounded-xl bg-slate-50 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-slate-700">{paymentLabel(i)}</span>
+                  <button
+                    type="button"
+                    onClick={() => removePayment(p.key)}
+                    aria-label={`Remove ${paymentLabel(i).toLowerCase()}`}
+                    className="-m-2 p-2 text-slate-400 active:text-red-600"
+                  >
+                    <CloseIcon width={18} height={18} />
+                  </button>
+                </div>
+                <input
+                  className={inputCls}
+                  inputMode="numeric"
+                  aria-label="Amount paid (₹)"
+                  value={p.amount}
+                  onChange={(e) => setPayment(p.key, { amount: digits(e.target.value) })}
+                  placeholder="Amount paid, e.g. 10000"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <MethodSwitch value={p.method} onChange={(m) => setPayment(p.key, { method: m ?? 'cash' })} />
+                  <input
+                    className={inputCls}
+                    type="date"
+                    aria-label="Payment date"
+                    value={p.paidOn}
+                    onChange={(e) => setPayment(p.key, { paidOn: e.target.value })}
+                  />
+                </div>
+              </div>
+            ))}
+
+            <button
+              type="button"
+              onClick={addPayment}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 py-2.5 text-sm font-semibold text-indigo-600 active:bg-slate-50"
+            >
+              <PlusIcon width={18} height={18} /> {f.payments.length ? 'Add payment' : 'Add advance'}
+            </button>
+
+            {errors.payments && <p className="text-sm text-red-600">{errors.payments}</p>}
+            {amountNum > 0 && <PaymentSummary total={amountNum} paid={paidNum} />}
+          </fieldset>
+        ) : (
+          totalField
+        )}
 
         <Field label="Notes">
           <textarea
