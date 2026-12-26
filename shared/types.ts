@@ -99,28 +99,60 @@ export interface HistoryEntry {
   detail: { payment: PaymentRecord; before?: PaymentRecord } | null
 }
 
+// ---- Analytics: confirmed bookings only, except where noted ----
+
 export interface CountRow {
   key: string
   events: number
-  income: number
+  booked: number // total price of these bookings
+}
+
+export interface MonthRow extends CountRow {
+  collected: number // payments received in this month (by payment date)
+}
+
+/** Money received, split by how it was paid. key 'none' = "Not recorded". */
+export interface MethodRow {
+  key: PaymentMethod | 'none'
+  amount: number
+  count: number
 }
 
 export interface Totals {
   events: number
   bookedDays: number
-  income: number
+  booked: number // total price of confirmed bookings that start in the range
+  due: number // still owed on those same bookings
+  collected: number // every payment received in the range (by payment date), whatever the booking's status
+  pendingEvents: number // pending bookings starting in the range, not counted above
+  pendingValue: number
 }
 
 export interface AnalyticsDetail extends Totals {
   byType: CountRow[]
   bySpace: CountRow[]
-  byMonth: CountRow[] // key = YYYY-MM
+  byMonth: MonthRow[] // key = YYYY-MM
+  byMethod: MethodRow[]
+}
+
+/** A confirmed booking that still owes money. */
+export interface DueRow {
+  id: string
+  customerName: string | null
+  eventType: string
+  startDate: string
+  endDate: string
+  amount: number
+  paid: number
+  due: number
+  overdue: boolean // the event is over and money is still owed
 }
 
 export interface AnalyticsSummary {
   lifetime: Totals
   year: Totals
   month: Totals
+  due: { total: number; overdue: number; rows: DueRow[] }
 }
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date')
