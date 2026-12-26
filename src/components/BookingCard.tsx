@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import { spacesLabel } from '../../shared/constants'
 import type { Booking } from '../../shared/types'
 import { bookingColor } from '../lib/colors'
+import { CameraIcon } from './icons'
 import { bookingTitle, formatMoney, whenLabel } from '../lib/format'
 
 export function BookingCard({ booking: b, to }: { booking: Booking; to?: string }) {
@@ -29,7 +30,14 @@ export function BookingCard({ booking: b, to }: { booking: Booking; to?: string 
           {showType && <>{b.eventType} · </>}
           {spacesLabel(b.spaces)}
         </p>
-        <p className="text-sm text-slate-500">{whenLabel(b)}</p>
+        <p className="flex items-center justify-between gap-2 text-sm text-slate-500">
+          <span>{whenLabel(b)}</span>
+          {b.photoCount > 0 && (
+            <span className="flex shrink-0 items-center gap-1" aria-label={`${b.photoCount} photos`}>
+              <CameraIcon width={14} height={14} /> {b.photoCount}
+            </span>
+          )}
+        </p>
       </div>
     </Link>
   )

@@ -87,3 +87,18 @@ create index if not exists booking_payments_booking_idx on booking_payments (boo
 
 -- Extra facts for history entries that a booking snapshot can't show (e.g. which payment changed).
 alter table booking_history add column if not exists detail jsonb;
+
+-- Decoration photos. The image files live in Cloudinary (private, "authenticated" type); this table lists them.
+create table if not exists booking_photos (
+  id         uuid primary key default gen_random_uuid(),
+  booking_id uuid not null references bookings(id) on delete cascade,
+  user_id    uuid not null references users(id) on delete cascade,
+  public_id  text not null unique,
+  version    bigint not null,
+  format     text not null,
+  width      integer not null,
+  height     integer not null,
+  bytes      integer not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists booking_photos_booking_idx on booking_photos (booking_id, created_at);

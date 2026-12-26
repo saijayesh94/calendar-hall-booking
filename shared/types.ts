@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
   BOOKING_STATUSES,
+  MAX_PHOTOS,
   PAYMENT_METHODS,
   SLOT_IDS,
   SPACE_IDS,
@@ -37,6 +38,7 @@ export interface Booking {
   notes: string | null
   status: BookingStatus
   paid: number // sum of all payments
+  photoCount: number
   createdAt: string
   updatedAt: string
   deletedAt: string | null
@@ -49,13 +51,42 @@ export interface Payment {
   paidOn: string // YYYY-MM-DD
 }
 
-/** One booking with its payments (GET /bookings/:id and every booking write). */
-export interface BookingDetail extends Booking {
-  payments: Payment[]
+/** A decoration photo, with signed links to a square thumbnail and a full-size version. */
+export interface Photo {
+  id: string
+  width: number
+  height: number
+  thumbUrl: string
+  url: string
+  createdAt: string
 }
 
-/** What the edit form saves: status and payments are changed on the details screen instead. */
-export type BookingFields = Omit<Booking, 'id' | 'createdAt' | 'updatedAt' | 'deletedAt' | 'status' | 'paid'>
+/** One booking with its payments and photos (GET /bookings/:id and every booking write). */
+export interface BookingDetail extends Booking {
+  payments: Payment[]
+  photos: Photo[]
+}
+
+/** Everything the phone needs to upload photos straight to Cloudinary; the API secret never leaves the server. */
+export interface PhotoUploadTickets {
+  uploadUrl: string
+  apiKey: string
+  uploads: { publicId: string; timestamp: number; signature: string }[]
+}
+
+/** What Cloudinary returns for an upload, passed back to the server to record the photo. */
+export interface UploadedPhoto {
+  publicId: string
+  version: number
+  format: string
+  width: number
+  height: number
+  bytes: number
+  signature: string
+}
+
+/** What the edit form saves: status, payments and photos are changed on the details screen instead. */
+export type BookingFields = Omit<Booking, 'id' | 'createdAt' | 'updatedAt' | 'deletedAt' | 'status' | 'paid' | 'photoCount'>
 
 export type PaymentFields = Omit<Payment, 'id'>
 
@@ -85,9 +116,11 @@ export type HistoryAction =
   | 'payment_added'
   | 'payment_updated'
   | 'payment_deleted'
+  | 'photos_added'
+  | 'photo_deleted'
 
-/** The booking as it was saved in history (paid is not part of the snapshot). */
-export type BookingSnapshot = Omit<Booking, 'paid'>
+/** The booking as it was saved in history (paid and photoCount are not part of the snapshot). */
+export type BookingSnapshot = Omit<Booking, 'paid' | 'photoCount'>
 
 export interface HistoryEntry {
   id: number
@@ -95,8 +128,8 @@ export interface HistoryEntry {
   action: HistoryAction
   changedAt: string
   snapshot: BookingSnapshot
-  /** For payment_* entries: the payment, and for edits what it was before. */
-  detail: { payment: PaymentRecord; before?: PaymentRecord } | null
+  /** payment_*: the payment (and for edits what it was before). photos_added / photo_deleted: how many photos. */
+  detail: { payment?: PaymentRecord; before?: PaymentRecord; photos?: number } | null
 }
 
 // ---- Analytics: confirmed bookings only, except where noted ----
@@ -200,6 +233,24 @@ export const paymentInput = z.object({ ...paymentFields, method: z.enum(PAYMENT_
 export const paymentUpdateInput = z.object({ ...paymentFields, method: z.enum(PAYMENT_METHODS).nullable() })
 
 export const statusInput = z.object({ status: z.enum(BOOKING_STATUSES) })
+
+export const photoSignInput = z.object({ count: z.number().int().min(1).max(MAX_PHOTOS) })
+export const photosRegisterInput = z.object({
+  photos: z
+    .array(
+      z.object({
+        publicId: z.string().max(200),
+        version: z.number().int().positive(),
+        format: z.string().regex(/^[a-z0-9]{2,5}$/),
+        width: z.number().int().positive().max(20000),
+        height: z.number().int().positive().max(20000),
+        bytes: z.number().int().positive().max(50_000_000),
+        signature: z.string().regex(/^[0-9a-f]{40}$/),
+      }),
+    )
+    .min(1)
+    .max(MAX_PHOTOS),
+})
 
 /** Edit form: booking details and total only. */
 export const bookingInput = bookingObject.superRefine(bookingChecks)

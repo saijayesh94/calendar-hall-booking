@@ -5,7 +5,7 @@ import { bookingTitle, fmtDateTime, whenLabel } from '../lib/format'
 import { useAllHistory, useRestoreFromTrash, useTrash } from '../lib/queries'
 import type { HistoryAction } from '../../shared/types'
 import { statusLabel } from '../components/payments'
-import { ACTION_LABELS, paymentLine } from './BookingDetailPage'
+import { ACTION_LABELS, paymentLine, photosLine } from './BookingDetailPage'
 
 const ACTION_STYLES: Record<HistoryAction, string> = {
   created: 'bg-emerald-50 text-emerald-800',
@@ -16,6 +16,8 @@ const ACTION_STYLES: Record<HistoryAction, string> = {
   payment_added: 'bg-teal-50 text-teal-800',
   payment_updated: 'bg-teal-50 text-teal-800',
   payment_deleted: 'bg-rose-50 text-rose-800',
+  photos_added: 'bg-violet-50 text-violet-800',
+  photo_deleted: 'bg-rose-50 text-rose-800',
 }
 
 function Changes() {
@@ -37,7 +39,8 @@ function Changes() {
               {h.snapshot.customerName && <span className="font-normal text-slate-500"> · {h.snapshot.eventType}</span>}
             </p>
             <p className="text-sm text-slate-500">{whenLabel(h.snapshot)}</p>
-            {h.detail && <p className="mt-1 text-sm text-slate-700">{paymentLine(h.detail.payment)}</p>}
+            {h.detail?.payment && <p className="mt-1 text-sm text-slate-700">{paymentLine(h.detail.payment)}</p>}
+            {h.detail?.photos != null && <p className="mt-1 text-sm text-slate-700">{photosLine(h.detail.photos)}</p>}
             {h.action === 'status_changed' && <p className="mt-1 text-sm text-slate-700">Now {statusLabel(h.snapshot.status)}</p>}
           </Link>
         </li>

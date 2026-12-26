@@ -64,3 +64,6 @@ export type BookingStatus = (typeof BOOKING_STATUSES)[number]
 /** A payment's method may also be null: "Not recorded", only for payments from before methods were tracked. */
 export const PAYMENT_METHODS = ['cash', 'upi'] as const
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number]
+
+/** Most decoration photos one booking can hold. */
+export const MAX_PHOTOS = 20

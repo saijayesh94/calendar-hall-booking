@@ -1,18 +1,22 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { EVENT_TYPES, OTHER_EVENT, SPACE_IDS, SPACE_OPTION_IDS } from '../../shared/constants'
+import { EVENT_TYPES, MAX_PHOTOS, OTHER_EVENT, SPACE_IDS, SPACE_OPTION_IDS } from '../../shared/constants'
 import {
   bookingInput,
   newBookingInput,
   paymentInput,
   paymentUpdateInput,
+  photoSignInput,
+  photosRegisterInput,
   statusInput,
   type Booking,
   type BookingDetail,
   type HistoryEntry,
   type PaymentAllRow,
+  type PhotoUploadTickets,
 } from '../../shared/types'
-import { db, HttpError, type AppEnv, type Sql } from '../env'
+import { cloudinary, destroyPhoto, isGenuineUpload, PHOTO_FOLDER, signParams } from '../lib/cloudinary'
+import { db, HttpError, type AppEnv, type Env, type Sql } from '../env'
 import { BOOKING_COLS, cols, loadBooking, money, snapshotToBooking, SPACE_OPTION_SQL } from '../lib/bookings'
 import { requireAuth } from '../middleware'
 
@@ -57,7 +61,13 @@ function toRow<T extends z.infer<typeof bookingInput>>(b: T): T {
  * Runs a bookings write and records the resulting row in booking_history, atomically,
  * then returns the booking with its payments.
  */
-async function writeWithHistory(sql: Sql, userId: string, action: string, write: ReturnType<Sql>): Promise<BookingDetail> {
+async function writeWithHistory(
+  env: Env,
+  sql: Sql,
+  userId: string,
+  action: string,
+  write: ReturnType<Sql>,
+): Promise<BookingDetail> {
   const [row] = await sql`
     with b as (${write}),
     h as (
@@ -66,7 +76,7 @@ async function writeWithHistory(sql: Sql, userId: string, action: string, write:
     )
     select id from b`
   if (!row) throw new HttpError(404, 'Booking not found')
-  return loadBooking(sql, row.id, userId)
+  return loadBooking(env, sql, row.id, userId)
 }
 
 /** Total paid so far for a booking, optionally leaving one payment out (the one being edited). */
@@ -143,7 +153,7 @@ export const bookingRoutes = new Hono<AppEnv>()
   })
 
   .get('/:id', async (c) => {
-    return c.json(await loadBooking(db(c.env), bookingId(c.req.param('id')), c.get('userId')))
+    return c.json(await loadBooking(c.env, db(c.env), bookingId(c.req.param('id')), c.get('userId')))
   })
 
   .get('/:id/history', async (c) => {
@@ -178,7 +188,7 @@ export const bookingRoutes = new Hono<AppEnv>()
         select id, user_id, 'created', to_jsonb(b) from b
       )
       select id from b`
-    return c.json(await loadBooking(sql, row.id, userId), 201)
+    return c.json(await loadBooking(c.env, sql, row.id, userId), 201)
   })
 
   /** Edit booking details and total. Status and payments have their own routes below. */
@@ -191,6 +201,7 @@ export const bookingRoutes = new Hono<AppEnv>()
     if (paid > (b.amount ?? 0))
       throw new HttpError(400, `Total can't be less than what's already paid (${money(paid)})`)
     const booking = await writeWithHistory(
+      c.env,
       sql,
       userId,
       'updated',
@@ -210,10 +221,11 @@ export const bookingRoutes = new Hono<AppEnv>()
     const userId = c.get('userId')
     const { status } = statusInput.parse(await c.req.json())
     const sql = db(c.env)
-    const current = await loadBooking(sql, id, userId)
+    const current = await loadBooking(c.env, sql, id, userId)
     if (current.deletedAt) throw new HttpError(409, 'This booking is in Trash. Restore it first.')
     if (current.status === status) return c.json(current)
     const booking = await writeWithHistory(
+      c.env,
       sql,
       userId,
       'status_changed',
@@ -247,7 +259,7 @@ export const bookingRoutes = new Hono<AppEnv>()
       )
       select 1 as ok from p`
     if (!row) await paymentRefused(sql, id, userId, p.amount, null)
-    return c.json(await loadBooking(sql, id, userId), 201)
+    return c.json(await loadBooking(c.env, sql, id, userId), 201)
   })
 
   .put('/:id/payments/:paymentId', async (c) => {
@@ -285,7 +297,7 @@ export const bookingRoutes = new Hono<AppEnv>()
       )
       select 1 as ok from p`
     if (!row) await paymentRefused(sql, id, userId, p.amount, pid)
-    return c.json(await loadBooking(sql, id, userId))
+    return c.json(await loadBooking(c.env, sql, id, userId))
   })
 
   .delete('/:id/payments/:paymentId', async (c) => {
@@ -308,12 +320,106 @@ export const bookingRoutes = new Hono<AppEnv>()
       )
       select 1 as ok from p`
     if (!row) throw new HttpError(404, 'Payment not found')
-    return c.json(await loadBooking(sql, id, userId))
+    return c.json(await loadBooking(c.env, sql, id, userId))
+  })
+
+  /** Signs uploads so the phone can send photos straight to Cloudinary. Checks the 20-photo limit first. */
+  .post('/:id/photos/sign', async (c) => {
+    const id = bookingId(c.req.param('id'))
+    const userId = c.get('userId')
+    const { count } = photoSignInput.parse(await c.req.json())
+    const cld = cloudinary(c.env)
+    const sql = db(c.env)
+    const [b] = await sql`
+      select deleted_at, (select count(*)::int from booking_photos where booking_id = ${id}) as photos
+      from bookings where id = ${id} and user_id = ${userId}`
+    if (!b) throw new HttpError(404, 'Booking not found')
+    if (b.deleted_at) throw new HttpError(409, 'This booking is in Trash. Restore it first.')
+    const room = MAX_PHOTOS - b.photos
+    if (count > room) throw new HttpError(400, room > 0 ? `Only ${room} more photos can be added` : `This booking already has ${MAX_PHOTOS} photos`)
+    const timestamp = Math.floor(Date.now() / 1000)
+    const uploads = await Promise.all(
+      Array.from({ length: count }, async () => {
+        const publicId = `${PHOTO_FOLDER}/${id}/${crypto.randomUUID()}`
+        const signature = await signParams({ public_id: publicId, timestamp, type: 'authenticated' }, cld.apiSecret)
+        return { publicId, timestamp, signature }
+      }),
+    )
+    const tickets: PhotoUploadTickets = {
+      uploadUrl: `https://api.cloudinary.com/v1_1/${cld.cloudName}/image/upload`,
+      apiKey: cld.apiKey,
+      uploads,
+    }
+    return c.json(tickets)
+  })
+
+  /** Records photos the phone uploaded, after checking Cloudinary really stored them for this booking. */
+  .post('/:id/photos', async (c) => {
+    const id = bookingId(c.req.param('id'))
+    const userId = c.get('userId')
+    const { photos } = photosRegisterInput.parse(await c.req.json())
+    const cld = cloudinary(c.env)
+    for (const p of photos) {
+      const ours = p.publicId.startsWith(`${PHOTO_FOLDER}/${id}/`)
+      if (!ours || !(await isGenuineUpload(p.publicId, p.version, p.signature, cld.apiSecret)))
+        throw new HttpError(400, 'Photo upload could not be verified')
+    }
+    const sql = db(c.env)
+    // Inserts only if the booking is live and stays within the photo limit; one history entry for the batch.
+    const [row] = await sql`
+      with bk as (
+        select * from bookings
+        where id = ${id} and user_id = ${userId} and deleted_at is null
+          and (select count(*) from booking_photos where booking_id = ${id}) + ${photos.length}::int <= ${MAX_PHOTOS}::int
+      ),
+      ins as (
+        insert into booking_photos (booking_id, user_id, public_id, version, format, width, height, bytes)
+        select bk.id, bk.user_id, x."publicId", x.version, x.format, x.width, x.height, x.bytes
+        from bk, jsonb_to_recordset(${JSON.stringify(photos)}::jsonb)
+             as x("publicId" text, version bigint, format text, width int, height int, bytes int)
+        on conflict (public_id) do nothing
+        returning 1
+      ),
+      h as (
+        insert into booking_history (booking_id, user_id, action, snapshot, detail)
+        select bk.id, bk.user_id, 'photos_added', to_jsonb(bk), jsonb_build_object('photos', (select count(*) from ins)) from bk
+      )
+      select exists (select 1 from bk) as ok`
+    if (!row.ok) {
+      // Refused (limit reached or booking gone): remove the uploaded files so they don't linger in storage.
+      await Promise.allSettled(photos.map((p) => destroyPhoto(cld, p.publicId)))
+      const [b] = await sql`select deleted_at from bookings where id = ${id} and user_id = ${userId}`
+      if (!b) throw new HttpError(404, 'Booking not found')
+      if (b.deleted_at) throw new HttpError(409, 'This booking is in Trash. Restore it first.')
+      throw new HttpError(400, `A booking can have at most ${MAX_PHOTOS} photos`)
+    }
+    return c.json(await loadBooking(c.env, sql, id, userId), 201)
+  })
+
+  .delete('/:id/photos/:photoId', async (c) => {
+    const id = bookingId(c.req.param('id'))
+    const photoId = z.uuid().safeParse(c.req.param('photoId'))
+    if (!photoId.success) throw new HttpError(404, 'Photo not found')
+    const userId = c.get('userId')
+    const sql = db(c.env)
+    const [photo] = await sql`
+      select ph.public_id, b.deleted_at from booking_photos ph join bookings b on b.id = ph.booking_id
+      where ph.id = ${photoId.data} and ph.booking_id = ${id} and ph.user_id = ${userId}`
+    if (!photo) throw new HttpError(404, 'Photo not found')
+    if (photo.deleted_at) throw new HttpError(409, 'This booking is in Trash. Restore it first.')
+    await destroyPhoto(cloudinary(c.env), photo.public_id)
+    await sql`
+      with bk as (select * from bookings where id = ${id} and user_id = ${userId}),
+      d as (delete from booking_photos where id = ${photoId.data} and booking_id = ${id} and user_id = ${userId} returning 1)
+      insert into booking_history (booking_id, user_id, action, snapshot, detail)
+      select bk.id, bk.user_id, 'photo_deleted', to_jsonb(bk), jsonb_build_object('photos', 1) from bk, d`
+    return c.json(await loadBooking(c.env, sql, id, userId))
   })
 
   .delete('/:id', async (c) => {
     const sql = db(c.env)
     const booking = await writeWithHistory(
+      c.env,
       sql,
       c.get('userId'),
       'deleted',
@@ -345,6 +451,7 @@ export const bookingRoutes = new Hono<AppEnv>()
         `That version's total (${version.amount == null ? 'none' : money(version.amount)}) is less than what's already paid (${money(paid)})`,
       )
     const booking = await writeWithHistory(
+      c.env,
       sql,
       userId,
       'restored',
@@ -379,6 +486,7 @@ export const trashRoutes = new Hono<AppEnv>()
   .post('/:id/restore', async (c) => {
     const sql = db(c.env)
     const booking = await writeWithHistory(
+      c.env,
       sql,
       c.get('userId'),
       'restored',

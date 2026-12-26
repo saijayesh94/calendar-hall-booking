@@ -8,6 +8,7 @@ import type {
   HistoryEntry,
   NewBookingFields,
   PaymentFields,
+  UploadedPhoto,
 } from '../../shared/types'
 import type { BookingStatus } from '../../shared/constants'
 import { api } from './api'
@@ -145,3 +146,13 @@ export function useRestoreVersion() {
     onSuccess: invalidate,
   })
 }
+
+export const useRegisterPhotos = () =>
+  useBookingChange(({ bookingId, photos }: { bookingId: string; photos: UploadedPhoto[] }) =>
+    api<BookingDetail>(`/bookings/${bookingId}/photos`, { method: 'POST', body: { photos } }),
+  )
+
+export const useDeletePhoto = () =>
+  useBookingChange(({ bookingId, photoId }: { bookingId: string; photoId: string }) =>
+    api<BookingDetail>(`/bookings/${bookingId}/photos/${photoId}`, { method: 'DELETE' }),
+  )

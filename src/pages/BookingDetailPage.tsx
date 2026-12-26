@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { spacesLabel, type BookingStatus } from '../../shared/constants'
 import type { BookingDetail, BookingSnapshot, HistoryAction, HistoryEntry, Payment, PaymentRecord } from '../../shared/types'
+import { PhotoSection } from '../components/PhotoSection'
 import { ChevronRight, PhoneIcon, PlusIcon } from '../components/icons'
 import {
   MethodSwitch,
@@ -41,9 +42,15 @@ export const ACTION_LABELS: Record<HistoryAction, string> = {
   payment_added: 'Payment added',
   payment_updated: 'Payment edited',
   payment_deleted: 'Payment deleted',
+  photos_added: 'Photos added',
+  photo_deleted: 'Photo deleted',
 }
 
-const isPaymentAction = (a: HistoryAction) => a.startsWith('payment_')
+/** Payment and photo entries don't change the booking's details, so there is no version to restore. */
+const isSideAction = (a: HistoryAction) => a.startsWith('payment_') || a.startsWith('photo')
+
+/** e.g. "3 photos" */
+export const photosLine = (n: number) => `${n} ${n === 1 ? 'photo' : 'photos'}`
 
 const FIELD_LABELS: [string, (b: BookingSnapshot) => string][] = [
   ['Status', (b) => statusLabel(b.status)],
@@ -369,6 +376,8 @@ export default function BookingDetailPage() {
 
       <PaymentCard booking={b} />
 
+      <PhotoSection booking={b} />
+
       {!deleted && (
         <div className={`mx-4 grid gap-3 ${b.phone ? 'grid-cols-2' : 'grid-cols-1'}`}>
           {b.phone && (
@@ -403,10 +412,13 @@ export default function BookingDetailPage() {
                     </p>
                     <p className="text-xs text-slate-500">{fmtDateTime(h.changedAt)}</p>
                   </div>
-                  {h.detail && h.action !== 'payment_updated' && <p className="mt-1 text-sm text-slate-700">{paymentLine(h.detail.payment)}</p>}
-                  {h.detail?.before && <ChangeList changes={diffPayments(h.detail.before, h.detail.payment)} />}
+                  {h.detail?.payment && h.action !== 'payment_updated' && (
+                    <p className="mt-1 text-sm text-slate-700">{paymentLine(h.detail.payment)}</p>
+                  )}
+                  {h.detail?.payment && h.detail.before && <ChangeList changes={diffPayments(h.detail.before, h.detail.payment)} />}
+                  {h.detail?.photos != null && <p className="mt-1 text-sm text-slate-700">{photosLine(h.detail.photos)}</p>}
                   <ChangeList changes={changes} />
-                  {i > 0 && h.action !== 'deleted' && !isPaymentAction(h.action) && (
+                  {i > 0 && h.action !== 'deleted' && !isSideAction(h.action) && (
                     <button
                       className="mt-2 text-sm font-semibold text-indigo-600"
                       onClick={() => onRestoreVersion(h)}
